@@ -53,6 +53,9 @@ doorbell cmd -- make -j -- --agent claude -- make finished, read the log
 # one HTTP request (webhook-shaped)
 doorbell http 127.0.0.1:9876/hook --agent hermes -- Linear pinged us
 
+# `--agent` may also sit after `--` (cmd mode used to treat that as a filename)
+doorbell cmd -- true -- --agent hermes -- the job finished, {exit_code} {duration}s
+
 # any argv after --, no agent wrapper
 doorbell pid 1234 -- notify-send done
 ```
@@ -121,7 +124,10 @@ Hermes (and friends) still need *something* to start the next session. Doorbell 
 
 ```sh
 python3 tests/test_doorbell.py
+python3 tests/docker_smoke.py
 ```
+
+`pipx install .` from this repo (Python 3.9+). `--dry-run` / `--version` / `--timeout` / `--detach` / `--cwd` are documented in `doorbell --help`.
 
 ---
 

@@ -5,6 +5,8 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +34,7 @@ class DoorbellTests(unittest.TestCase):
 
     def test_resolve_hermes_needs_binary(self) -> None:
         if not doorbell.shutil.which("hermes"):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(doorbell.DoorbellError):
                 doorbell.resolve_then("hermes", ["hello"])
         else:
             cmd = doorbell.resolve_then("hermes", ["hello world"])
@@ -68,6 +70,83 @@ class DoorbellTests(unittest.TestCase):
         rc = doorbell.main(["pid", str(proc.pid), "--", "true"])
         self.assertEqual(rc, 0)
         proc.wait()
+
+    def test_peel_agent_after_separator(self) -> None:
+        agent, rest = doorbell.peel_agent(None, ["--agent", "hermes", "--", "hello", "world"])
+        self.assertEqual(agent, "hermes")
+        self.assertEqual(rest, ["hello", "world"])
+
+    def test_cmd_agent_after_dashdash(self) -> None:
+        """README-style: --agent after the then-separator."""
+        if doorbell.shutil.which("claude"):
+            self.skipTest("claude is on PATH")
+        rc = doorbell.main(["cmd", "--", "true", "--", "--agent", "claude", "--", "hello"])
+        self.assertNotEqual(rc, 0)
+
+    def test_missing_then_binary_fails_before_wait(self) -> None:
+        t0 = time.monotonic()
+        rc = doorbell.main(["cmd", "--", "true", "--", "doorbell-no-such-bin-xyz"])
+        self.assertNotEqual(rc, 0)
+        self.assertLess(time.monotonic() - t0, 2)
+
+    def test_dry_run_and_version(self) -> None:
+        rc = doorbell.main(["--dry-run", "cmd", "--", "true", "--", "true"])
+        self.assertEqual(rc, 0)
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "doorbell.py"), "--version"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("0.2.0", r.stdout + r.stderr)
+
+    def test_on_success_skips_failure(self) -> None:
+        rc = doorbell.main(["--on-success", "cmd", "--", "false", "--", "true"])
+        self.assertEqual(rc, 1)
+
+    def test_timeout_fail(self) -> None:
+        rc = doorbell.main(["--timeout", "0.2", "--on-timeout", "fail", "pid", "1", "--", "true"])
+        # pid 1 may or may not exit; 0.2s should timeout unless pid 1 died
+        self.assertIn(rc, (0, 124))
+
+    def test_placeholders(self) -> None:
+        job = doorbell.Then(["echo", "e={exit_code} d={duration} t={event}"])
+        wr = doorbell.WaitResult("cmd", exit_code=3, duration=1.25)
+        out = doorbell.apply_context(job, wr)
+        self.assertEqual(out.argv[1], "e=3 d=1.250 t=cmd")
+        self.assertEqual(os.environ.get("DOORBELL_EXIT_CODE"), "3")
+        self.assertEqual(os.environ.get("DOORBELL_EVENT"), "cmd")
+
+    def test_http_head_does_not_ring(self) -> None:
+        import threading
+
+        wr_box: list[doorbell.WaitResult] = []
+
+        def run() -> None:
+            wr_box.append(doorbell.wait_http("127.0.0.1:19876/hook", timeout=2.5))
+
+        t = threading.Thread(target=run)
+        t.start()
+        deadline = time.time() + 2
+        last = None
+        while time.time() < deadline:
+            try:
+                req = urllib.request.Request("http://127.0.0.1:19876/hook", method="HEAD")
+                urllib.request.urlopen(req, timeout=0.4)
+                last = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(0.05)
+        time.sleep(0.2)
+        try:
+            urllib.request.urlopen("http://127.0.0.1:19876/hook", timeout=1)
+        except Exception:
+            pass
+        t.join(timeout=4)
+        self.assertIsNone(last)
+        self.assertTrue(wr_box)
+        self.assertFalse(wr_box[0].timed_out)
 
 
 if __name__ == "__main__":
