@@ -79,6 +79,39 @@ def main() -> int:
     if r.returncode == 0:
         raise SystemExit("expected missing claude CLI to fail")
 
+    print("== pip wheel ==")
+    import tempfile
+
+    td = Path(tempfile.mkdtemp(prefix="doorbell-wheel-"))
+    dist = td / "dist"
+    dist.mkdir()
+    wr = subprocess.run(
+        [sys.executable, "-m", "pip", "wheel", "--no-deps", str(src), "-w", str(dist)],
+        capture_output=True,
+        text=True,
+    )
+    print(wr.stdout, wr.stderr, sep="")
+    if wr.returncode != 0:
+        raise SystemExit("pip wheel failed")
+    wheels = list(dist.glob("*.whl"))
+    if not wheels:
+        raise SystemExit("no wheel produced")
+    venv = td / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    py = venv / "bin" / "python"
+    ir = subprocess.run([str(py), "-m", "pip", "install", str(wheels[0])], capture_output=True, text=True)
+    print(ir.stdout, ir.stderr, sep="")
+    if ir.returncode != 0:
+        raise SystemExit("pip install wheel failed")
+    db = venv / "bin" / "doorbell"
+    for args in (["--version"], ["agents"]):
+        r = subprocess.run([str(db), *args], capture_output=True, text=True)
+        print(r.stdout, r.stderr, sep="")
+        if r.returncode != 0:
+            raise SystemExit(f"installed doorbell {args} failed: {r.stderr}")
+        if "agents.json" in (r.stdout + r.stderr).lower() or "FileNotFoundError" in (r.stdout + r.stderr):
+            raise SystemExit(f"installed doorbell still missing agents.json: {r.stderr}")
+
     print("ALL_OK")
     return 0
 

@@ -76,6 +76,11 @@ class DoorbellTests(unittest.TestCase):
         self.assertEqual(agent, "hermes")
         self.assertEqual(rest, ["hello", "world"])
 
+    def test_peel_agent_does_not_steal_from_command(self) -> None:
+        agent, rest = doorbell.peel_agent(None, ["echo", "--agent", "hermes"])
+        self.assertIsNone(agent)
+        self.assertEqual(rest, ["echo", "--agent", "hermes"])
+
     def test_cmd_agent_after_dashdash(self) -> None:
         """README-style: --agent after the then-separator."""
         if doorbell.shutil.which("claude"):
@@ -147,6 +152,21 @@ class DoorbellTests(unittest.TestCase):
         self.assertIsNone(last)
         self.assertTrue(wr_box)
         self.assertFalse(wr_box[0].timed_out)
+
+    def test_http_bind_in_use_is_one_line(self) -> None:
+        import socket
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.listen(1)
+        try:
+            with self.assertRaises(doorbell.DoorbellError) as ctx:
+                doorbell.wait_http(f"127.0.0.1:{port}/hook", timeout=0.2)
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn("could not bind", ctx.exception.msg)
+        finally:
+            sock.close()
 
 
 if __name__ == "__main__":

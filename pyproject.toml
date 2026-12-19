@@ -29,7 +29,8 @@ doorbell = "doorbell:main"
 
 [tool.setuptools]
 py-modules = ["doorbell"]
+packages = ["os_doorbell"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-"*" = ["agents.json"]
+os_doorbell = ["agents.json"]

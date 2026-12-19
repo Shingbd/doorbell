@@ -53,7 +53,7 @@ doorbell cmd -- make -j -- --agent claude -- make finished, read the log
 # one HTTP request (webhook-shaped)
 doorbell http 127.0.0.1:9876/hook --agent hermes -- Linear pinged us
 
-# `--agent` may also sit after `--` (cmd mode used to treat that as a filename)
+# `--agent` is peeled only when it is the first token after `--`
 doorbell cmd -- true -- --agent hermes -- the job finished, {exit_code} {duration}s
 
 # any argv after --, no agent wrapper

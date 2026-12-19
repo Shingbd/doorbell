@@ -29,9 +29,20 @@ LOG_ARG_LIMIT = 160
 PROBE_PATHS = {"/", "/favicon.ico", "/robots.txt", "/health", "/healthz"}
 
 
-def load_catalog() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+def _agents_json_text() -> str:
     path = HERE / "agents.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    if path.is_file():
+        return path.read_text(encoding="utf-8")
+    try:
+        from importlib.resources import files
+
+        return files("os_doorbell").joinpath("agents.json").read_text(encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"doorbell: agents.json missing ({e})") from e
+
+
+def load_catalog() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    data = json.loads(_agents_json_text())
     specs = list(data["agents"])
     by_id: dict[str, dict[str, Any]] = {}
     for spec in specs:
@@ -294,7 +305,10 @@ def wait_http(
             self._reply(200)
             hit.set()
 
-    httpd = _HTTPServer((host, port), Once)
+    try:
+        httpd = _HTTPServer((host, port), Once)
+    except OSError as e:
+        fail(f"could not bind {host}:{port}: {e.strerror or e}", 1)
     httpd.timeout = 1.0
     log(f"listening http://{host}:{port}{path}")
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
@@ -322,15 +336,15 @@ def peel_agent(agent: str | None, then: Sequence[str]) -> tuple[str | None, list
         if argv[:1] == ["--"]:
             argv = argv[1:]
         return agent, argv
-    if "--agent" not in argv:
+    # Only peel `--agent NAME` at the start of the then-argv (right after `--`).
+    if argv[:1] != ["--agent"]:
         return None, argv
-    i = argv.index("--agent")
-    if i + 1 >= len(argv):
+    if len(argv) < 2:
         fail("--agent needs a name")
-    name = argv[i + 1]
+    name = argv[1]
     if name not in BY_ID:
         fail(f"unknown agent {name!r} (doorbell agents)")
-    rest = argv[:i] + argv[i + 2 :]
+    rest = argv[2:]
     if rest[:1] == ["--"]:
         rest = rest[1:]
     return name, rest
@@ -491,6 +505,19 @@ def detach_self() -> None:
     if os.fork() != 0:
         os._exit(0)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        os.chdir("/")
+    except OSError:
+        pass
+    try:
+        fd = os.open(os.devnull, os.O_RDWR)
+        os.dup2(fd, 0)
+        os.dup2(fd, 1)
+        os.dup2(fd, 2)
+        if fd > 2:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def should_skip(wr: WaitResult, on_success: bool, on_failure: bool) -> bool:
