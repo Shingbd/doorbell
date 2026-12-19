@@ -1,0 +1,6 @@
+include agents.json
+include os_doorbell/agents.json
+include SKILL.md
+include LICENSE
+include README.md
+include tests/*.py
